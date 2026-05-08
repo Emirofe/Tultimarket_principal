@@ -1,147 +1,124 @@
-// Servicio para interactuar con el motor de IA del backend
-// En producción, esto haría llamadas HTTP reales a los endpoints
+import type { Product } from "../data/mock-data";
 
-interface ContextAnalysis {
+export interface ContextAnalysis {
   eventType: string;
   numberOfPeople: number | null;
   theme: string;
   relevantCategories: string[];
   budget: { min: number; max: number } | null;
+  latencyMs?: number;
+  source: "backend" | "fallback";
 }
 
-interface RecommendationRequest {
-  prompt: string;
-  userId?: string;
-  sessionContext?: {
-    timestamp: string;
-    location?: string;
-    device?: string;
+interface IASubcatalogItem {
+  id: string;
+  nombre: string;
+  negocio?: string;
+  tipo: "producto" | "servicio";
+  cantidad?: number;
+  razon?: string;
+  precio_unitario?: number;
+  precio_total?: number;
+  calificacion?: number;
+}
+
+interface IASubcatalogo {
+  nombre: string;
+  presupuesto?: number;
+  items: IASubcatalogItem[];
+}
+
+export interface IARecommendationResponse {
+  prompt_original: string;
+  evento: string | null;
+  personas: number | null;
+  presupuesto_total: number;
+  latencia_ms: number;
+  subcatalogos: IASubcatalogo[];
+}
+
+export interface ContextualRecommendationResult {
+  analysis: ContextAnalysis;
+  recommendations: Product[];
+  raw: IARecommendationResponse;
+}
+
+const API_HOST = typeof window !== "undefined" ? window.location.hostname : "localhost";
+const API_BASE_URL = import.meta.env.VITE_API_URL || `http://${API_HOST}:3000`;
+
+const fallbackImage =
+  "https://images.unsplash.com/photo-1511795409834-ef04bbd61622?auto=format&fit=crop&w=1080&q=80";
+
+function normalizeProductId(id: string) {
+  return id.replace(/^[PS]-/i, "");
+}
+
+function mapItemToProduct(item: IASubcatalogItem, subcatalogo: IASubcatalogo): Product {
+  const unitPrice = Number(item.precio_unitario ?? item.precio_total ?? 0);
+  const totalPrice = Number(item.precio_total ?? unitPrice);
+  const quantity = Number(item.cantidad ?? 1);
+
+  return {
+    id: normalizeProductId(String(item.id)),
+    name: item.nombre,
+    description: item.razon || `Recomendado para ${subcatalogo.nombre}`,
+    price: unitPrice || totalPrice,
+    image: fallbackImage,
+    images: [fallbackImage],
+    category: subcatalogo.nombre,
+    rating: Number(item.calificacion ?? 0),
+    reviewCount: quantity,
+    stock: item.tipo === "producto" ? Math.max(quantity, 1) : 1,
+    sellerId: item.negocio || "ia",
+    sellerName: item.negocio || "Proveedor sugerido",
+    reviews: [],
+    type: item.tipo,
+    status: "Aprobado",
   };
 }
 
-interface RecommendationResponse {
-  status: "success" | "error";
-  data: {
-    analysis: ContextAnalysis;
-    recommendations: Array<{
-      product_id: string;
-      name: string;
-      score: number;
-      source: "COLLABORATIVE" | "CONTENT" | "RULES" | "CHATBOT";
-      explanation: string;
-    }>;
-    latency_ms: number;
-  };
-  message?: string;
-}
+function buildAnalysis(response: IARecommendationResponse): ContextAnalysis {
+  const categories = response.subcatalogos.map((subcatalogo) => subcatalogo.nombre);
+  const budgetMax = Number(response.presupuesto_total ?? 0);
 
-/**
- * Servicio para análisis contextual en el backend (FastAPI con Python)
- * 
- * Ejemplo de endpoint real:
- * POST /ia/recomendar
- * 
- * Request:
- * {
- *   "prompt": "Quiero organizar una fiesta infantil para 15 niños...",
- *   "user_id": "123",
- *   "session_context": {
- *     "timestamp": "2026-03-16T14:30:00Z",
- *     "location": "CDMX",
- *     "device": "desktop"
- *   }
- * }
- * 
- * Response:
- * {
- *   "status": "success",
- *   "data": {
- *     "analysis": {
- *       "eventType": "party_infantil",
- *       "numberOfPeople": 15,
- *       "theme": "superhéroes",
- *       "relevantCategories": ["decor", "sweets", "tableware"],
- *       "budget": { "min": 500, "max": 1000 }
- *     },
- *     "recommendations": [...],
- *     "latency_ms": 145
- *   }
- * }
- */
+  return {
+    eventType: response.evento || "evento",
+    numberOfPeople: response.personas ?? null,
+    theme: "",
+    relevantCategories: categories,
+    budget: budgetMax > 0 ? { min: 0, max: budgetMax } : null,
+    latencyMs: response.latencia_ms,
+    source: "backend",
+  };
+}
 
 class IAService {
-  private apiBaseUrl = import.meta.env.VITE_API_URL || "http://localhost:8000";
+  async getContextualRecommendations(prompt: string): Promise<ContextualRecommendationResult> {
+    const response = await fetch(`${API_BASE_URL}/ia/sugerir`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prompt }),
+    });
 
-  /**
-   * Envía un prompt al backend para análisis contextual y obtener recomendaciones
-   */
-  async getContextualRecommendations(
-    request: RecommendationRequest
-  ): Promise<RecommendationResponse> {
-    try {
-      const response = await fetch(
-        `${this.apiBaseUrl}/ia/recomendar`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            prompt: request.prompt,
-            user_id: request.userId || "anonymous",
-            session_context: request.sessionContext || {
-              timestamp: new Date().toISOString(),
-            },
-          }),
-        }
-      );
+    const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(`Backend error: ${response.statusText}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      console.error("Error calling IA backend:", error);
-      throw error;
+    if (!response.ok) {
+      throw new Error(data?.details || data?.error || "No se pudo consultar la IA");
     }
-  }
 
-  /**
-   * Obtiene preferencias del usuario basadas en historial
-   */
-  async getUserPreferences(userId: string) {
-    try {
-      const response = await fetch(
-        `${this.apiBaseUrl}/ia/preferencias/${userId}`
-      );
-      return await response.json();
-    } catch (error) {
-      console.error("Error fetching user preferences:", error);
-      throw error;
-    }
-  }
+    const raw = data as IARecommendationResponse;
+    const recommendations = raw.subcatalogos.flatMap((subcatalogo) =>
+      subcatalogo.items.map((item) => mapItemToProduct(item, subcatalogo))
+    );
 
-  /**
-   * Predice intereses del usuario según comportamiento
-   */
-  async predictUserInterests(userId: string) {
-    try {
-      const response = await fetch(
-        `${this.apiBaseUrl}/ia/predict`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ user_id: userId }),
-        }
-      );
-      return await response.json();
-    } catch (error) {
-      console.error("Error predicting user interests:", error);
-      throw error;
-    }
+    return {
+      analysis: buildAnalysis(raw),
+      recommendations,
+      raw,
+    };
   }
 }
 

@@ -6,14 +6,7 @@ import { ContextualSearch } from "../components/contextual-search";
 import { ProductCard } from "../components/product-card";
 import { SlidersHorizontal, X } from "lucide-react";
 import { products } from "../data/mock-data";
-
-interface ContextAnalysis {
-  eventType: string;
-  numberOfPeople: number | null;
-  theme: string;
-  relevantCategories: string[];
-  budget: { min: number; max: number } | null;
-}
+import type { ContextAnalysis } from "../services/ia-service";
 
 export function SearchPage() {
   const [searchResults, setSearchResults] = useState<typeof products>([]);

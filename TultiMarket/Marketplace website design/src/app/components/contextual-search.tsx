@@ -1,26 +1,14 @@
 import { useState } from "react";
 import { Search, Loader, Brain } from "lucide-react";
 import { products } from "../data/mock-data";
-
-interface ContextAnalysis {
-  eventType: string;
-  numberOfPeople: number | null;
-  theme: string;
-  relevantCategories: string[];
-  budget: { min: number; max: number } | null;
-}
-
-interface RecommendationResponse {
-  analysis: ContextAnalysis;
-  recommendations: typeof products;
-  explanation: string;
-}
+import { iaService, type ContextAnalysis } from "../services/ia-service";
 
 export function ContextualSearch({ onResultsFound }: { onResultsFound: (results: typeof products, analysis: ContextAnalysis) => void }) {
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [analysis, setAnalysis] = useState<ContextAnalysis | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   // Simular análisis de contexto en el frontend
   // En producción, esto sería un endpoint del backend
@@ -147,6 +135,7 @@ export function ContextualSearch({ onResultsFound }: { onResultsFound: (results:
       theme,
       relevantCategories,
       budget,
+      source: "fallback",
     };
   };
 
@@ -210,16 +199,28 @@ export function ContextualSearch({ onResultsFound }: { onResultsFound: (results:
     if (!prompt.trim()) return;
 
     setLoading(true);
+    setError(null);
 
-    // Simular latencia de backend
-    setTimeout(() => {
+    try {
+      const result = await iaService.getContextualRecommendations(prompt);
+
+      setAnalysis(result.analysis);
+      onResultsFound(result.recommendations, result.analysis);
+    } catch (err) {
+      console.error("Error consultando IA real, usando fallback local:", err);
       const contextAnalysis = analyzeContext(prompt);
       const recommendations = getRecommendations(contextAnalysis);
 
       setAnalysis(contextAnalysis);
       onResultsFound(recommendations, contextAnalysis);
+      setError(
+        err instanceof Error
+          ? `No se pudo conectar con el motor de IA. Mostrando recomendaciones locales. Detalle: ${err.message}`
+          : "No se pudo conectar con el motor de IA. Mostrando recomendaciones locales."
+      );
+    } finally {
       setLoading(false);
-    }, 800);
+    }
   };
 
   return (
@@ -257,6 +258,12 @@ export function ContextualSearch({ onResultsFound }: { onResultsFound: (results:
           </button>
         </form>
 
+        {error && (
+          <div className="mt-4 p-3 bg-amber-100 text-amber-900 rounded-lg border border-amber-300 text-sm">
+            {error}
+          </div>
+        )}
+
         {/* Análisis mostrado */}
         {analysis && (
           <div className="mt-6 p-4 bg-white/10 backdrop-blur rounded-lg border border-amber-400/30">
@@ -284,6 +291,12 @@ export function ContextualSearch({ onResultsFound }: { onResultsFound: (results:
                   <p className="font-semibold text-amber-400">
                     ${analysis.budget.min} - ${analysis.budget.max}
                   </p>
+                </div>
+              )}
+              {analysis.latencyMs && (
+                <div className="bg-black/30 p-3 rounded">
+                  <span className="text-gray-300">Latencia IA:</span>
+                  <p className="font-semibold text-amber-400">{analysis.latencyMs} ms</p>
                 </div>
               )}
             </div>

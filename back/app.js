@@ -18,6 +18,7 @@ const createCompradorReportesRouter = require("./Comprador/reportes");
 const createUsuarioWishlistRouter = require("./Usuario/wishlist");
 const createVendedorBusinessRouter = require("./Vendedor/Negocio");
 const createVendedorDescuentosRouter = require("./Vendedor/Descuentos");
+const createIARouter = require("../IA/routes");
 
 
 const app = express();
@@ -178,6 +179,8 @@ app.use(
     pool,
   })
 );
+
+app.use(createIARouter());
 
 app.listen(3000, () => {
   console.log("Servidor corriendo en puerto 3000");
